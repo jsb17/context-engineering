@@ -1,10 +1,8 @@
 # app/streamlit_app.py: Streamlit UI
 
 import sys
-import zlib
 import time
 from pathlib import Path
-from datetime import datetime
 
 import streamlit as st
 from streamlit_sortables import sort_items
@@ -16,7 +14,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from modules.config import settings
 from modules.language_model.ollama import *
 from modules.vector_db.doc_preprocessing import *
-from modules.vector_db.embeddings_hf import *
+from modules.vector_db.embeddings_hf import embed_text
 from modules.vector_db.qdrant import *
 
 
@@ -75,100 +73,78 @@ def build_final_context() -> str:
 # ----------------------------
 with st.sidebar:
     st.title("📚 문서 관리")
-    st.markdown("")
+    st.divider()
+
+    collection_name = settings.QDRANT_COLLECTION
+    client = get_qdrant_client()
 
     uploaded_files = st.file_uploader(
-        "문서 업로드",
-        accept_multiple_files=True,
-        type=["pdf", "txt", "md", "docx"]
+        "언어 모델이 참고할 문서를 업로드하세요.",
+        accept_multiple_files = True,
+        type = ["pdf", "docx", "txt", "md"],
+        help = "업로드한 문서는 청킹 및 임베딩 되어 벡터 DB에 저장됩니다."
     )
+
     if uploaded_files:
         for file in uploaded_files:
-            t0 = time.time()
             if file.name not in st.session_state.documents:
                 st.session_state.documents.append(file.name)
             
-            file_bytes = file.getvalue()
+            # 문서 로드 및 청킹
             chunks = preprocess_document_from_bytes(
-                file_bytes=file_bytes,
-                file_name=file.name,
+                file_bytes = file.getvalue(),
+                file_name = file.name,
             )
-            print(f"[/register] chunks={len(chunks)}", flush=True)
-            print(f"[/register] 예시 청크: \n{chunks[0][:30]}, \n{chunks[-1][:30]}", flush=True)
-            if not chunks:
-                st.error(f"chunk 개수: {len(chunks)}")
 
-            # 임베딩 모델/첫 임베딩
-            print("[/register] embedding first chunk...", flush=True)
-            first_emb = embed_text(chunks[0])
-            print(f"[/register] first_emb_dim={len(first_emb)}", flush=True)
-
-            # 컬렉션 생성/확인
-            print("[/register] ensure_collection...", flush=True)
-            ensure_collection(vector_size=len(first_emb))
-
-            client = get_client()
-
-            # ⚠️ 여기도 점검 필요: COLLECTION 오타/값
-            cname = settings.QDRANT_COLLECTION
-            print("[/register] upsert to:", cname, flush=True)
-
-            points = []
-            memo_ids = []
-
-            doc_id = zlib.crc32(file.name.encode("utf-8"))  # 0 ~ 2^32-1
-
+            # 임베딩 모델 로드 및 청크 임베딩
+            emb_vectors = []
+            t0 = time.time()
             for i, chunk in enumerate(chunks):
+                emb_vectors.append(embed_text(chunk))
                 if i % 20 == 0:
-                    print(f"[/register] embedding chunk {i}/{len(chunks)}", flush=True)
-                emb = first_emb if i == 0 else embed_text(chunk)
-                point_id = doc_id * 100000 + i   # file당 최대 100000 chunk까지 안전(원하면 더 키워도 됨)
-                points.append(
-                    PointStruct(
-                        id=point_id,
-                        vector=emb,
-                        payload={
-                            "doc_id": doc_id,
-                            "doc_title": file.name,
-                            "chunk_idx": i,
-                            "text": chunk,
-                            "created_at": datetime.now(),
-                        },
-                    )
-                )
-                memo_ids.append(doc_id)
+                    print(f"[streamlit_app] embedding chunk... {i}/{len(chunks)}", flush=True)
+                elif i == len(chunks)-1:
+                    if len(chunks) != len(emb_vectors):
+                        raise ValueError("⛔ chunks와 vectors의 길이가 동일하지 않습니다.")
+                    print(f"[streamlit_app] embedding chunk complete in {time.time()-t0:.2f}s", flush=True)
+                    print(f"[streamlit_app] embedding model dimension={len(emb_vectors[0])}", flush=True)
 
-            print(f"[/register] upsert points={len(points)} ...", flush=True)
-            client.upsert(collection_name=cname, points=points)
+            # 임베딩 벡터 저장/인덱싱(Qdrant)
+            t0 = time.time()
+            qdrant_indexing_pipeline(
+                client = client,
+                collection_name = collection_name,
+                file_name = file.name,
+                vector_size = len(emb_vectors[0]),
+                chunks = chunks,
+                emb_vectors = emb_vectors,
+            )
+            print(f"[streamlit_app] qdrant indexing pipeline complete in {time.time()-t0:.2f}s", flush=True)
+        st.success(f"✅ 문서 업로드 완료")
 
-            print(f"[/register] done in {time.time()-t0:.2f}s", flush=True)
-            # return {"ok": True, "stored_chunks": len(memo_ids), "memo_ids": memo_ids}
-            st.success(f"✔️ {file.name} 문서가 목록에 추가되었습니다.")
-
-    st.markdown("")
+    st.divider()
     st.markdown("현재 업로드된 문서")
-    indexed_docs = list_indexed_files()
-    docs_to_delete = []
+
+    indexed_docs = list_indexed_files(
+        client = client,
+        collection_name = collection_name,
+    )
+
     for idx, doc_name in enumerate(indexed_docs):
         col1, col2 = st.columns([5, 1])
         with col1:
             st.write(f"📄 {doc_name}")
         with col2:
-            if st.button("🗑️", key=f"delete_doc_{idx}"):
-                docs_to_delete.append(doc_name)
-
-    if docs_to_delete:
-        for doc_name in docs_to_delete:
-            delete_chunks_by_file_name(doc_name)
-
-        # 선택사항: 세션 상태 문서 목록도 같이 정리
-        st.session_state.documents = [
-            d for d in st.session_state.documents if d not in docs_to_delete
-        ]
-
-        st.rerun()
-
-
+            if st.button(f"X", key=f"delete_doc_{idx}"):
+                delete_chunks_by_doc_title(
+                    client = client, 
+                    collection_name = collection_name,
+                    file_name = doc_name
+                )
+                st.success(f"✅ {doc_name} 삭제 완료")
+                st.rerun()
+               
+                
 # ----------------------------
 # Main UI
 # ----------------------------
@@ -290,10 +266,6 @@ if st.button("답변 생성", type="primary", use_container_width=True):
             answer_chunks.append(chunk)
 
         answer = "".join(answer_chunks)
-        # answer = ollama_chat_stream(
-        #     prompt = final_context, 
-        #     model = st.session_state.selected_model,
-        # )
     elapsed_time = time.time() - start_time
     total_answer_tokens = count_tokens(answer)
 
