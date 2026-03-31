@@ -16,6 +16,7 @@ from modules.language_model.ollama import *
 from modules.vector_db.doc_preprocessing import *
 from modules.vector_db.embeddings_hf import embed_text
 from modules.vector_db.qdrant import *
+from modules.retrieve.hybrid import *
 
 
 # ----------------------------
@@ -23,7 +24,7 @@ from modules.vector_db.qdrant import *
 # ----------------------------
 CONTEXT_COMPONENTS = {
     "시스템 프롬프트": "너는 사내 문서 기반 질의응답을 수행하는 AI 어시스턴트다. 반드시 주어진 정보만 바탕으로 답변하라.",
-    "문서 검색 결과": "문서 1: 연차는 근속 기간에 따라 부여된다.\n문서 2: 입사 1년 미만 직원은 월차 규정을 따른다.",
+    "문서 검색 결과": "",
     "도구 호출 결과": "사내 검색 툴 결과:\n- HR 정책 문서 검색 완료\n- 관련 규정 2건 조회됨",
     "사용자 입력": "",
 }
@@ -51,6 +52,8 @@ if "context_order" not in st.session_state:
 if "context_values" not in st.session_state:
     st.session_state.context_values = CONTEXT_COMPONENTS.copy()
 
+if "doc_search_top_k" not in st.session_state:
+    st.session_state.doc_search_top_k = 3
 
 # ----------------------------
 # Helpers
@@ -143,8 +146,8 @@ with st.sidebar:
                 )
                 st.success(f"✅ {doc_name} 삭제 완료")
                 st.rerun()
-               
-                
+
+
 # ----------------------------
 # Main UI
 # ----------------------------
@@ -235,13 +238,84 @@ total_context_tokens = 0
 for key in st.session_state.context_order:
     visible_count += 1
     st.markdown(f"##### {key}")
-    st.session_state.context_values[key] = st.text_area(
-        f"{key} 입력란",
-        value=st.session_state.context_values.get(key, CONTEXT_COMPONENTS[key]),
-        height=150,
-        key=f"text_area_{key}",
-        label_visibility="collapsed"
-    )
+
+    if key == "문서 검색 결과":
+        search_col1, search_col2 = st.columns([1, 4])
+
+        with search_col1:
+            st.session_state.doc_search_top_k = st.number_input(
+                "검색 문서 개수",
+                min_value=1,
+                max_value=10,
+                value=st.session_state.doc_search_top_k,
+                step=1,
+                key="doc_search_top_k_input",
+            )
+
+        with search_col2:
+            st.write("")
+            st.write("")
+            if st.button("검색", key="doc_search_button", use_container_width=True):
+                user_query = st.session_state.get(
+                    "text_area_사용자 입력",
+                    st.session_state.context_values.get("사용자 입력", "")
+                ).strip()
+
+                if not user_query:
+                    st.toast("사용자 입력을 먼저 작성해주세요.", icon="⚠️")
+                else:
+                    with st.spinner("🔎 문서를 검색하는 중입니다..."):
+                        retrieved_docs = hybrid_search_documents(
+                            client=client,
+                            collection_name=collection_name,
+                            query=user_query,
+                            top_k=st.session_state.doc_search_top_k,
+                        )
+                        formatted_docs = format_retrieved_docs(retrieved_docs)
+
+                        # st.session_state.context_values["문서 검색 결과"] = format_retrieved_docs(retrieved_docs)
+
+                        # 1. 내부 컨텍스트 값 갱신
+                        st.session_state.context_values["문서 검색 결과"] = formatted_docs
+
+                        # 2. text_area widget 값도 직접 갱신
+                        st.session_state["text_area_문서 검색 결과"] = formatted_docs
+
+                        # 3. 로그 출력
+                        print("[streamlit_app] ===== 문서 검색 결과 =====", flush=True)
+                        print(formatted_docs, flush=True)
+                        print("[streamlit_app] =========================", flush=True)
+
+                        # 4. 바로 화면 갱신
+                        st.rerun()
+
+        # st.session_state.context_values[key] = st.text_area(
+        #     f"{key} 입력란",
+        #     value=st.session_state.context_values.get(key, CONTEXT_COMPONENTS[key]),
+        #     height=220,
+        #     key=f"text_area_{key}",
+        #     label_visibility="collapsed"
+        # )
+        if f"text_area_{key}" not in st.session_state:
+            st.session_state[f"text_area_{key}"] = st.session_state.context_values.get(
+                key, CONTEXT_COMPONENTS[key]
+            )
+
+        st.session_state.context_values[key] = st.text_area(
+            f"{key} 입력란",
+            height=220,
+            key=f"text_area_{key}",
+            label_visibility="collapsed"
+        )
+
+    else:
+        st.session_state.context_values[key] = st.text_area(
+            f"{key} 입력란",
+            value=st.session_state.context_values.get(key, CONTEXT_COMPONENTS[key]),
+            height=150,
+            key=f"text_area_{key}",
+            label_visibility="collapsed"
+        )
 
     token_count = count_tokens(st.session_state.context_values[key])
     total_context_tokens += token_count

@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     OLLAMA_API_KEY: str 
 
     # 사용할 언어 모델 이름
-    OLLAMA_CHAT_MODEL: str = "gemma3:12b" 
+    OLLAMA_CHAT_MODEL: str = "ministral-3:14b" 
 
 
     # ======================
