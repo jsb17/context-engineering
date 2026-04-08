@@ -49,8 +49,25 @@ def read_file_from_bytes(
     # 3. DOCX
     elif suffix == "docx":
         doc = Document(BytesIO(file_bytes))
-        texts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
-        
+        texts = []
+
+        # 본문 문단
+        for p in doc.paragraphs:
+            t = p.text.strip()
+            if t:
+                texts.append(t)
+
+        # 표 내용
+        for table in doc.tables:
+            for row in table.rows:
+                row_texts = []
+                for cell in row.cells:
+                    cell_text = cell.text.strip()
+                    if cell_text:
+                        row_texts.append(cell_text)
+                if row_texts:
+                    texts.append(" | ".join(row_texts))
+
         return "\n".join(texts)
 
     # 4. DOC

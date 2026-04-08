@@ -23,9 +23,14 @@ from modules.retrieve.hybrid import *
 # Default Values
 # ----------------------------
 CONTEXT_COMPONENTS = {
-    "시스템 프롬프트": "너는 사내 문서 기반 질의응답을 수행하는 AI 어시스턴트다. 반드시 주어진 정보만 바탕으로 답변하라.",
+    "시스템 프롬프트": """당신은 회사 규정 전문가입니다.
+답변은 반드시 아래 형식을 따르세요:
+  [결론]
+  [부가 설명]
+  [참고 문서 출처]
+불필요한 내용은 포함하지 마세요.""",
     "문서 검색 결과": "",
-    "도구 호출 결과": "사내 검색 툴 결과:\n- HR 정책 문서 검색 완료\n- 관련 규정 2건 조회됨",
+    "도구 호출 결과": "",
     "사용자 입력": "",
 }
 
@@ -54,6 +59,7 @@ if "context_values" not in st.session_state:
 
 if "doc_search_top_k" not in st.session_state:
     st.session_state.doc_search_top_k = 3
+
 
 # ----------------------------
 # Helpers
@@ -246,7 +252,7 @@ for key in st.session_state.context_order:
             st.session_state.doc_search_top_k = st.number_input(
                 "검색 문서 개수",
                 min_value=1,
-                max_value=10,
+                max_value=100,
                 value=st.session_state.doc_search_top_k,
                 step=1,
                 key="doc_search_top_k_input",
@@ -273,8 +279,6 @@ for key in st.session_state.context_order:
                         )
                         formatted_docs = format_retrieved_docs(retrieved_docs)
 
-                        # st.session_state.context_values["문서 검색 결과"] = format_retrieved_docs(retrieved_docs)
-
                         # 1. 내부 컨텍스트 값 갱신
                         st.session_state.context_values["문서 검색 결과"] = formatted_docs
 
@@ -289,13 +293,7 @@ for key in st.session_state.context_order:
                         # 4. 바로 화면 갱신
                         st.rerun()
 
-        # st.session_state.context_values[key] = st.text_area(
-        #     f"{key} 입력란",
-        #     value=st.session_state.context_values.get(key, CONTEXT_COMPONENTS[key]),
-        #     height=220,
-        #     key=f"text_area_{key}",
-        #     label_visibility="collapsed"
-        # )
+        
         if f"text_area_{key}" not in st.session_state:
             st.session_state[f"text_area_{key}"] = st.session_state.context_values.get(
                 key, CONTEXT_COMPONENTS[key]

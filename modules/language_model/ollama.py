@@ -37,7 +37,18 @@ def ollama_chat_stream(
     with requests.post(
         url,
         headers = _auth_headers(),
-        json = {"model": model, "prompt": prompt, "stream": True},
+        json = {
+            "model": model, 
+            "prompt": prompt, 
+            "stream": True,
+            "options": { 
+                "temperature": 0,
+                "top_p": 1,
+                "top_k": 40,
+                "repeat_penalty": 1.0,
+                "seed": 42
+            }
+        },
         stream = True,
         timeout = 300,
     ) as r:

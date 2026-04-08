@@ -1,4 +1,4 @@
-# modules/retrieve/hybrid.py
+# modules/retrieve/hybrid.py: RAG Hybrid 검색 관련 함수
 
 import re
 import sys
@@ -35,21 +35,47 @@ def _cosine_similarity(
     return dot / (norm1 * norm2)
 
 
-def _extract_date_from_title(
-        title: str
-    ):
+def _extract_date_from_title(title: str):
     """
-    파일명에서 YYYYMMDD 형식 날짜 추출
+    파일명에서 다양한 날짜 형식 추출
+    지원 형식:
+    - YYYYMMDD (20220801)
+    - YYYY.MM.DD (2020.03.01)
+    - YYMMDD (191201)
+    - YY.MM.DD (26.02.05)
+    - (20.06.01) 같은 괄호 포함
     """
+
     if not title:
         return None
 
-    match = re.search(r"(20\d{6})", title)
-    if match:
-        try:
-            return datetime.strptime(match.group(1), "%Y%m%d")
-        except:
-            return None
+    patterns = [
+        # YYYYMMDD
+        (r"(20\d{6})", "%Y%m%d"),
+
+        # YYYY.MM.DD 또는 YYYY-MM-DD
+        (r"(20\d{2})[.\-](\d{2})[.\-](\d{2})", "%Y.%m.%d"),
+
+        # YYMMDD
+        (r"(\d{6})", "%y%m%d"),
+
+        # YY.MM.DD 또는 YY-MM-DD
+        (r"(\d{2})[.\-](\d{2})[.\-](\d{2})", "%y.%m.%d"),
+    ]
+
+    for pattern, date_format in patterns:
+        match = re.search(pattern, title)
+        if match:
+            try:
+                date_str = match.group(0)
+
+                # 구분자 통일 (., - → .)
+                date_str = re.sub(r"[-]", ".", date_str)
+
+                return datetime.strptime(date_str, date_format)
+            except:
+                continue
+
     return None
 
 
