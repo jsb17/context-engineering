@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+assets/
+data/
+
+.streamlit/
+.env
+.env.example
+.gitignore
+
+docker-compose.yml
+environment.yml
+
+README.md
